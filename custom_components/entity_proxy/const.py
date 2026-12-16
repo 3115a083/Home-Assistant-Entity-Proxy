@@ -19,6 +19,8 @@ ALLOWED_SERVICES = {
     "input_number": frozenset({"set_value", "increment", "decrement"}),
     "button": frozenset({"press"}),
 }
+# Target selectors must never be supplied via service data.
+TARGET_FIELDS = frozenset({"entity_id", "area_id", "device_id", "floor_id", "label_id", "target", "exclude"})
 MAX_RULE_TEXT = 16000
 MAX_STATE_RULES = 48
 MAX_ACTION_RULES = 30
