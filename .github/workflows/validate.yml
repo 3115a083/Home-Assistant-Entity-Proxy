@@ -50,4 +50,4 @@ jobs:
       - name: Install pinned Home Assistant test dependencies
         run: python -m pip install homeassistant==${{ matrix.ha-version }} pytest==9.1.1 pytest-asyncio==1.4.0
       - name: Test real Home Assistant platform and flow APIs
-        run: python -m pytest integration_tests -q
+        run: timeout 360s python -m pytest integration_tests -vv -o faulthandler_timeout=30 --maxfail=1

@@ -32,6 +32,8 @@ async def make_hass(tmp_path):
     hass = HomeAssistant(str(tmp_path))
     hass.config_entries = ConfigEntries(hass, {})
     loader.async_setup(hass)
+    # HA 2026.12+ entity registry waits for config entry initialization.
+    await hass.config_entries.async_initialize()
     dr.async_setup(hass)
     await dr.async_load(hass)
     await er.async_load(hass)
