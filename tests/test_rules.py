@@ -76,6 +76,14 @@ class RulesTests(unittest.TestCase):
         with self.assertRaises(InvalidRules):
             validate_actions({"turn_off": {"steps": [{"service": "light.turn_off", "target": "light.x", "data": {"entity_id": "light.y"}}]}}, "light.demo")
 
+    def test_reject_all_target_selectors_in_payload(self):
+        for field in ("entity_id", "area_id", "device_id", "floor_id", "label_id", "target", "exclude"):
+            with self.subTest(field=field), self.assertRaises(InvalidRules):
+                validate_actions({"turn_off": {"steps": [{
+                    "service": "light.turn_off", "target": "light.x",
+                    "data": {field: "other"},
+                }]}}, "light.demo")
+
     def test_reject_state_rule_duplicates(self):
         with self.assertRaises(InvalidRules):
             validate_states([{"attribute": "state", "value": "on"}, {"attribute": "state", "value": "off"}], "light.demo")

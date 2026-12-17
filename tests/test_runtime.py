@@ -193,6 +193,29 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(ha_exceptions.HomeAssistantError, "device offline"):
             await runtime._call(step, {})
 
+    async def test_forwarded_and_legacy_payloads_cannot_expand_targets(self):
+        runtime, services = self.make_runtime()
+        step = {"service": "light.turn_off", "target": "light.wled",
+                "data": {"label_id": "other", "floor_id": "other"},
+                "forward_arguments": True}
+        await runtime._call(step, {"area_id": "all", "device_id": "other",
+                                   "entity_id": "light.backup", "exclude": {},
+                                   "target": {"entity_id": "all"}})
+        self.assertEqual(services.calls[-1][1], {"entity_id": "light.wled"})
+
+    async def test_third_party_error_text_is_not_exposed(self):
+        runtime, services = self.make_runtime()
+        async def fail(domain, service, data, blocking):
+            raise ha_exceptions.HomeAssistantError("synthetic-secret-value")
+        services.async_call = fail
+        with self.assertRaises(ha_exceptions.HomeAssistantError) as error:
+            await runtime.async_action("turn_off")
+        self.assertNotIn("synthetic-secret-value", str(error.exception))
+        self.assertNotIn("synthetic-secret-value", runtime.errors["action:turn_off"])
+        self.assertIn("light.wled", runtime.errors["action:turn_off"])
+        self.assertIn("Step 1/1", runtime.errors["action:turn_off"])
+        self.assertTrue(error.exception.__suppress_context__)
+
     async def test_concurrent_actions_are_serialized(self):
         runtime, services = self.make_runtime()
         active = 0

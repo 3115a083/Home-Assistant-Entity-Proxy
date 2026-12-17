@@ -13,11 +13,15 @@ from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.storage import Store
 
 from .const import (
-    ACTION_TIMEOUT, DOMAIN, MAX_ERRORS, RESTORE_COLOR_KEYS, SNAPSHOT_KEYS,
+    ACTION_TIMEOUT, DOMAIN, MAX_ERRORS, RESTORE_COLOR_KEYS, SNAPSHOT_KEYS, TARGET_FIELDS,
 )
 from .rules import dependencies, get_candidate, pick_value
 
 _LOGGER = logging.getLogger(__name__)
+
+
+class _ActionTargetError(HomeAssistantError):
+    """An error with safe, integration-controlled diagnostic text."""
 
 
 def is_proxy(hass: HomeAssistant, entity_id: str) -> bool:
@@ -185,21 +189,22 @@ class ProxyRuntime:
     async def _call(self, step: dict, arguments: dict) -> None:
         target = step["target"]
         if is_proxy(self.hass, target):
-            raise HomeAssistantError(f"Recursive proxy target blocked: {target}")
+            raise _ActionTargetError(f"Recursive proxy target blocked: {target}")
         state = self.hass.states.get(target)
         if state is None:
-            raise HomeAssistantError(f"Action target {target} was not found; check its entity ID and whether it is enabled")
+            raise _ActionTargetError(f"Action target {target} was not found; check its entity ID and whether it is enabled")
         if state.state == "unavailable":
-            raise HomeAssistantError(f"Action target {target} reports unavailable; check the source integration/device")
+            raise _ActionTargetError(f"Action target {target} reports unavailable; check the source integration/device")
         domain, service = step["service"].split(".")
         if domain == "fan" and service == "set_oscillating":
             service = "oscillate"  # Preserve the legacy rule action name.
         if not self.hass.services.has_service(domain, service):
-            raise HomeAssistantError(f"Service {step['service']} is unavailable")
+            raise _ActionTargetError(f"Service {step['service']} is unavailable")
         payload = dict(arguments) if step["forward_arguments"] else {}
-        for forbidden in ("entity_id", "area_id", "device_id"):
-            payload.pop(forbidden, None)
         payload.update(step["data"])
+        # Strip targeting fields after both merges, even for old or bypassed rules.
+        for forbidden in TARGET_FIELDS:
+            payload.pop(forbidden, None)
         payload["entity_id"] = target  # Always force a single, checked target.
         if state.state == "unknown":
             # A select can be available without a current selection (e.g. WLED
@@ -212,7 +217,7 @@ class ProxyRuntime:
                 and isinstance(payload.get("option"), str)
                 and payload["option"] in options
             ):
-                raise HomeAssistantError(
+                raise _ActionTargetError(
                     f"Action target {target} reports unknown; only select.select_option "
                     "with an advertised option can run without a known state"
                 )
@@ -220,8 +225,17 @@ class ProxyRuntime:
             await self.hass.services.async_call(domain, service, payload, blocking=True)
 
     async def _steps(self, steps: list[dict], arguments: dict) -> None:
-        for step in steps:
-            await self._call(step, arguments)
+        for index, step in enumerate(steps, start=1):
+            try:
+                await self._call(step, arguments)
+            except _ActionTargetError as err:
+                raise _ActionTargetError(f"Step {index}/{len(steps)}: {err}") from None
+            except Exception as err:
+                # Third-party exception strings can contain credentials or payloads.
+                raise _ActionTargetError(
+                    f"Step {index}/{len(steps)}: service {step['service']} on "
+                    f"{step['target']} failed ({type(err).__name__})"
+                ) from None
 
     def _restore_light(self) -> dict:
         """Restore a previously lit appearance, not the dark WLED preset."""
@@ -263,15 +277,18 @@ class ProxyRuntime:
                 try:
                     await self._steps(steps, arguments)
                 except Exception as err:
-                    primary_error = f"{type(err).__name__}: {err}"[:280]
+                    primary_error = (str(err) if isinstance(err, _ActionTargetError)
+                                     else type(err).__name__)[:280]
                     self._set_error(f"action:{action}", f"Primary action failed: {primary_error}")
                     if not backup:
-                        raise HomeAssistantError(f"Proxy action {action} failed: {primary_error}") from err
+                        raise HomeAssistantError(f"Proxy action {action} failed: {primary_error}") from None
                     try:
                         await self._steps(backup, arguments)
                     except Exception as backup_err:
-                        self._set_error(f"action:{action}", f"Primary: {primary_error}; backup failed: {backup_err}")
-                        raise HomeAssistantError(f"Proxy action {action} and its backup failed") from backup_err
+                        backup_error = (str(backup_err) if isinstance(backup_err, _ActionTargetError)
+                                        else type(backup_err).__name__)[:280]
+                        self._set_error(f"action:{action}", f"Primary: {primary_error}; backup failed: {backup_error}")
+                        raise HomeAssistantError(f"Proxy action {action} and its backup failed") from None
                     # Keep the primary error visible while backup is in use.
                 else:
                     self._set_error(f"action:{action}", None)

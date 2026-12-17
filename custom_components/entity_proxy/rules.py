@@ -12,7 +12,7 @@ from typing import Any
 
 from .const import (
     ALLOWED_SERVICES, MAX_ACTION_RULES, MAX_RULE_TEXT,
-    MAX_STATE_RULES, MAX_STEPS, SUPPORTED_DOMAINS,
+    MAX_STATE_RULES, MAX_STEPS, SUPPORTED_DOMAINS, TARGET_FIELDS,
 )
 
 ENTITY_RE = re.compile(r"^[a-z][a-z0-9_]*\.[a-z0-9_]+$")
@@ -120,7 +120,7 @@ def _step(step: Any, source: str) -> dict[str, Any]:
     if not isinstance(data, dict) or len(data) > 32:
         raise InvalidRules("Service data must be an object")
     for k, v in data.items():
-        if not isinstance(k, str) or not FIELD_RE.fullmatch(k) or k in ("entity_id", "area_id", "device_id"):
+        if not isinstance(k, str) or not FIELD_RE.fullmatch(k) or k in TARGET_FIELDS:
             raise InvalidRules("Invalid or broad-targeting service data")
         if not isinstance(v, (str, int, float, bool, type(None), list)):
             raise InvalidRules("Only scalar and simple list service data is allowed")
